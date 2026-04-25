@@ -3,9 +3,7 @@ from langchain_community.document_loaders import PyPDFLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_community.embeddings import HuggingFaceEmbeddings
 from langchain_community.vectorstores import FAISS
-from langchain_openai import ChatOpenAI
-
-os.environ["OPENAI_API_KEY"] = ""
+from langchain_ollama import ChatOllama
 
 docs = []
 
@@ -52,9 +50,8 @@ vectorstore = FAISS.from_documents(chunks, embeddings)
 
 print("\n✅ Vector store created")
 
-llm = ChatOpenAI(
-    model="gpt-4o-mini",
-    temperature=0
+llm = ChatOllama(
+    model="phi"
 )
 
 def view_stored_documents(vectorstore):
@@ -71,18 +68,21 @@ def search_similar_chunks(vectorstore, query, k=2):
 
     results = vectorstore.similarity_search(query, k=k)
 
-    for i, res in enumerate(results):
-        print(f"Result {i+1}:\n")
-        print(res.page_content)
-        print("\n------------------\n")
+    # for i, res in enumerate(results):
+    #     print(f"Result {i+1}:\n")
+    #     print(res.page_content)
+    #     print("\n------------------\n")
 
     return results
 
 def ask_llm(results, query, llm):
     context = "\n\n".join([r.page_content for r in results])
-
+    sources = list(set([r.metadata.get("source", "unknown") for r in results]))
     prompt = f"""
-    Answer the question based only on the context below.
+    You are an assistant.
+
+    Answer the question clearly and concisely using the context below.
+    Do not copy text directly. Explain in your own words.
 
     Context:
     {context}
@@ -94,14 +94,23 @@ def ask_llm(results, query, llm):
     response = llm.invoke(prompt)
 
     print("\n--- FINAL ANSWER ---\n")
-    print(response.content)
+    print(response.content.strip())
+    print("\n--- SOURCES ---\n")
+    print(sources)
 
-view_stored_documents(vectorstore)
+# view_stored_documents(vectorstore)
 
-query = "What is artificial intelligence?"
+print("\n🤖 Chatbot ready! Type 'exit' to quit.\n")
 
-# Step 1: Only retrieval (no AI)
-results = search_similar_chunks(vectorstore, query)
+while True:
+    query = input("Ask something: ")
 
-# Step 2: With LLM (final answer)
-# ask_llm(results, query, llm)
+    if query.lower() == "exit":
+        print("Goodbye 👋")
+        break
+
+    # Step 1: Retrieval
+    results = search_similar_chunks(vectorstore, query)
+
+    # Step 2: LLM answer
+    ask_llm(results, query, llm)
