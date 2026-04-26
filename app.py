@@ -10,6 +10,8 @@ from langchain_community.document_loaders import PyPDFLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_community.embeddings import HuggingFaceEmbeddings
 from langchain_community.vectorstores import FAISS
+from langchain_groq import ChatGroq
+
 
 # Local LLM (via Ollama)
 from langchain_ollama import ChatOllama
@@ -64,7 +66,12 @@ vectorstore = load_vectorstore()
 # ================================
 # 🤖 LLM
 # ================================
-llm = ChatOllama(model="phi")
+
+# llm = ChatOllama(model="phi")
+llm = ChatGroq(
+    model="llama-3.1-8b-instant",
+    api_key=os.getenv("GROQ_API_KEY")
+)
 
 # ================================
 # 🎨 UI
@@ -131,13 +138,24 @@ if query:
     context = "\n\n".join([r.page_content for r in results])
 
     prompt = f"""
-    Answer based only on context.
+    You are a helpful AI assistant.
+
+    Answer the question in a **detailed and easy-to-understand way**.
+
+    Rules:
+    - Use simple language
+    - Explain properly in 4–8 lines minimum
+    - Do not give one-line answers
+    - If context is small, expand using reasoning but stay factual
+    - Do not mention "context"
 
     Context:
     {context}
 
     Question:
     {query}
+
+    Answer:
     """
 
     response = llm.invoke(prompt)
