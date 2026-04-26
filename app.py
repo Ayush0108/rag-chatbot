@@ -3,6 +3,7 @@
 # ================================
 import os
 import streamlit as st
+import tempfile
 
 # LangChain components
 from langchain_community.document_loaders import PyPDFLoader
@@ -19,11 +20,15 @@ from langchain_ollama import ChatOllama
 if "messages" not in st.session_state:
     st.session_state.messages = []
 
+if "vectorstore_updated" not in st.session_state:
+    st.session_state.vectorstore_updated = False
+
 # ================================
 # ⚡ LOAD & PROCESS DOCUMENTS (CACHED)
 # ================================
 # This function runs ONLY once (thanks to cache)
 # It loads PDFs → splits into chunks → converts to embeddings → stores in FAISS
+
 
 @st.cache_resource
 def load_vectorstore():
@@ -51,61 +56,82 @@ def load_vectorstore():
         model_name="all-MiniLM-L6-v2"
     )
 
-    # 🗂️ Step 4: Store embeddings in FAISS (vector DB)
-    vectorstore = FAISS.from_documents(chunks, embeddings)
-
-    return vectorstore
+    return FAISS.from_documents(chunks, embeddings)
 
 
-# ================================
-# 🚀 INITIALIZE COMPONENTS
-# ================================
-
-# Load vector database (cached)
 vectorstore = load_vectorstore()
 
-# Load local LLM (runs via Ollama)
-llm = ChatOllama(
-    model="phi"   # lightweight model suitable for your system
-)
-
+# ================================
+# 🤖 LLM
+# ================================
+llm = ChatOllama(model="phi")
 
 # ================================
-# 🎨 STREAMLIT UI
+# 🎨 UI
 # ================================
 
-# Title of the app
 st.title("📄 RAG Chatbot (Local LLM)")
 st.caption("Created by Ayush Saxena")
 
-# Show previous chat messages
+st.sidebar.title("Controls")
+
+if st.sidebar.button("Reset Knowledge Base"):
+    st.session_state.vectorstore_updated = False
+    st.rerun()
+
+
+# ================================
+# 📤 FILE UPLOAD (UI FIRST)
+# ================================
+uploaded_file = st.file_uploader("Upload a PDF", type=["pdf"])
+
+# PROCESS UPLOAD (AFTER UI)
+if uploaded_file is not None and not st.session_state.vectorstore_updated:
+
+    with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as tmp_file:
+        tmp_file.write(uploaded_file.read())
+        temp_path = tmp_file.name
+
+    loader = PyPDFLoader(temp_path)
+    new_docs = loader.load()
+
+    text_splitter = RecursiveCharacterTextSplitter(
+        chunk_size=700,
+        chunk_overlap=150
+    )
+
+    new_chunks = text_splitter.split_documents(new_docs)
+
+    vectorstore.add_documents(new_chunks)
+
+    st.session_state.vectorstore_updated = True
+
+    st.success(f"{uploaded_file.name} added successfully!")
+
+
+# ================================
+# 💬 CHAT UI
+# ================================
 for msg in st.session_state.messages:
     with st.chat_message(msg["role"]):
         st.write(msg["content"])
 
-# Input box for user query
+
 query = st.chat_input("Ask a question:")
 
+
 # ================================
-# 🔍 WHEN USER ASKS A QUESTION
+# 🔍 RAG PIPELINE
 # ================================
 if query:
-    # 1. Show user message
-    st.chat_message("user").write(query)
-    st.session_state.messages.append({
-        "role": "user",
-        "content": query
-    })
 
-    # 2. Retrieve relevant chunks
+    st.chat_message("user").write(query)
+
     results = vectorstore.similarity_search(query, k=2)
     context = "\n\n".join([r.page_content for r in results])
 
-    # 3. Create prompt
     prompt = f"""
-    You are a helpful assistant.
-
-    Answer clearly in simple words using the context below.
+    Answer based only on context.
 
     Context:
     {context}
@@ -114,20 +140,19 @@ if query:
     {query}
     """
 
-    # 4. Get LLM response
     response = llm.invoke(prompt)
     answer = response.content.strip()
 
-    # 5. Sources
-    sources = list(set([
-        r.metadata.get("source", "unknown")
-        for r in results
-    ]))
+    sources = list(set([r.metadata.get("source", "unknown") for r in results]))
 
     final_output = answer + "\n\nSources:\n" + "\n".join([f"- {s}" for s in sources])
 
-    # assistant message
     st.chat_message("assistant").write(final_output)
+
+    st.session_state.messages.append({
+        "role": "user",
+        "content": query
+    })
 
     st.session_state.messages.append({
         "role": "assistant",
